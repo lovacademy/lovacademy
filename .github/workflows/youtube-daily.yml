@@ -1,49 +1,129 @@
-name: YouTube — boletim diário 09h
+name: YouTube — Café com IA — pipeline com checkpoints
 on:
-  schedule:
-    - cron: '0 9 * * *'
-  workflow_dispatch:
   push:
-    branches: [feature/editorial-social-pilots]
-    paths: ['services/youtube/**','.github/workflows/youtube-daily.yml']
+    branches: [feature/voxcpm2-daily]
+    paths: ['services/youtube/episode_pipeline.py','.github/workflows/youtube-daily.yml']
+  schedule:
+    - cron: '0 9 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      first_episode:
+        description: 'Retomar episódio #001 (04/12/2026)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
-  group: cafe-youtube-daily
+  group: cafe-youtube-checkpoint-pipeline
   cancel-in-progress: false
+env:
+  CAFE_FIRST_EPISODE: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.first_episode) }}
+  AWS_DEFAULT_REGION: auto
+  AWS_EC2_METADATA_DISABLED: 'true'
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  PYTHONUNBUFFERED: '1'
 jobs:
-  daily:
-    if: github.event_name == 'push' || vars.CAFE_YOUTUBE_ENABLED == 'true'
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.11'
       - run: pip install requests==2.32.5 Pillow==12.1.1 playwright==1.56.0
       - run: python -m playwright install --with-deps chromium
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
-      - name: Render offline fixture (no credentials, no publication)
-        if: github.event_name == 'push'
-        run: python services/youtube/daily.py --fixture
-      - name: Render and schedule daily video
-        if: github.event_name != 'push'
+      - run: sudo apt-get update && sudo apt-get install -y fonts-roboto
+      - name: Validate and persist articles, Claude script and thumbnail
         env:
-          CAFE_YOUTUBE_ENABLED: ${{ vars.CAFE_YOUTUBE_ENABLED }}
-          CAFE_TTS_ENGINE: ${{ vars.CAFE_TTS_ENGINE }}
           CAFE_AUTOMATION_TOKEN: ${{ secrets.CAFE_AUTOMATION_TOKEN }}
+          CAFE_EPISODE_ARCHIVE_KEY: ${{ secrets.CAFE_EPISODE_ARCHIVE_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
-        run: python services/youtube/daily.py
+          AWS_ACCESS_KEY_ID: ${{ secrets.CAFE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CAFE_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ vars.CAFE_R2_ENDPOINT }}
+        run: python services/youtube/episode_pipeline.py prepare
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: cafe-preparation-encrypted
+          path: out/youtube/encrypted-backup/
+          if-no-files-found: ignore
+          retention-days: 90
+  render:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.5 Pillow==12.1.1 playwright==1.56.0
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Generate single paid audio takes, preserve, render and verify duration
+        env:
+          CAFE_AUTOMATION_TOKEN: ${{ secrets.CAFE_AUTOMATION_TOKEN }}
+          CAFE_EPISODE_ARCHIVE_KEY: ${{ secrets.CAFE_EPISODE_ARCHIVE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CAFE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CAFE_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ vars.CAFE_R2_ENDPOINT }}
+        run: python services/youtube/episode_pipeline.py render
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cafe-render-encrypted-backup
+          path: out/youtube/encrypted-backup/
+          if-no-files-found: ignore
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
           name: cafe-youtube-edition
-          path: out/youtube/
-          retention-days: 7
+          path: |
+            out/youtube/video.mp4
+            out/youtube/thumbnail.jpg
+            out/youtube/youtube-package.json
+          retention-days: 90
+  own-voice:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests==2.32.5 Pillow==12.1.1 playwright==1.56.0
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+          python -m pip install "git+https://github.com/OpenBMB/VoxCPM.git@300e4260b509066151d623dc9c0aa922cf82232b"
+      - run: python services/youtube/test_voxcpm_voice.py
+      - name: Render independent VoxCPM2 candidate and preserve review corpus
+        env:
+          CAFE_AUTOMATION_TOKEN: ${{ secrets.CAFE_AUTOMATION_TOKEN }}
+          CAFE_EPISODE_ARCHIVE_KEY: ${{ secrets.CAFE_EPISODE_ARCHIVE_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CAFE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CAFE_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ vars.CAFE_R2_ENDPOINT }}
+        run: python services/youtube/episode_pipeline.py own
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cafe-own-voice-encrypted
+          path: out/youtube/encrypted-backup/
+          if-no-files-found: ignore
+          retention-days: 90

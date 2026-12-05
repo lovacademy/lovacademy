@@ -1,0 +1,13 @@
+{
+  "model": "openbmb/VoxCPM2",
+  "device": "cpu",
+  "seed": 42,
+  "sample_rate": 48000,
+  "duration_seconds": 27.04,
+  "load_seconds": 38.29113997100001,
+  "generation_seconds": 100.289343363,
+  "style": "Native Brazilian Portuguese male news presenter, young adult, warm slightly deep voice, clear natural pronunciation, conversational cadence, subtle expressive enthusiasm, not theatrical",
+  "text": "Em 3 de dezembro, o Google adicionou à Interactions API v1beta a possibilidade de inserir novas instruções de sistema durante uma interação. O recurso também permite adicionar ou remover ferramentas de função sem invalidar o cache de prompts. Isso pode ajudar desenvolvedores a alterar o comportamento de um agente conforme o usuário avança no fluxo de trabalho, sem reconstruir todo o contexto. A prévia pública contempla os modelos Gemini 4 Carbon, Neon e Hydrogen; consulte a documentação antes de usar em produção.",
+  "sha256": "c4e6a291bd342ab84ace7a5930a2b52174894155bdd71a2effe8cdfa436a6302",
+  "source_run": 47485927351
+}

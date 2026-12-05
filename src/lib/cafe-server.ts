@@ -145,7 +145,7 @@ export async function cafeApi(request:Request,runtime:unknown):Promise<Response>
     const today=["year","month","day"].map(k=>local.find(p=>p.type===k)?.value).join("-");
     const yesterday=new Date(Date.parse(today+"T00:00:00Z")-86400000).toISOString().slice(0,10);
     if(action==="automation-youtube-edition"){
-     const fields="slug,title,summary,paragraphs,image_url,image_alt,content_type,published_at";
+     const fields="slug,title,summary,paragraphs,image_url,image_alt,content_type,published_at,editorial_score";
      const filter="cafe_posts?select="+fields+"&status=eq.published&published_at=gte."+encodeURIComponent(yesterday+"T00:00:00-03:00")+"&published_at=lt."+encodeURIComponent(today+"T00:00:00-03:00")+"&order=published_at.asc,id.asc";
      const posts:unknown[]=[];for(let offset=0;offset<10000;offset+=100){const page=await rest<unknown[]>(filter+"&limit=100&offset="+offset);posts.push(...page);if(page.length<100)break;if(offset===9900)throw new ApiError(413,"Edição excessivamente grande.");}
      const state=await rest<unknown[]>("cafe_youtube_editions?edition_date=eq."+yesterday+"&select=state,video_id");
